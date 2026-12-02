@@ -54,7 +54,7 @@
     return {
       rounds: v.rounds, loops: v.loops, blocks: extra.length + 1,
       kind: !extra.length && v.type !== "interval" ? v.type : "",
-      totalRounds: extra.reduce(function (a, b) { return a + roundsOf(b, 1); }, roundsOf({ type: v.type, rounds: v.rounds }, v.loops))
+      totalRounds: extra.reduce(function (a, b) { return a + roundsOf(b, b.loops || 1); }, roundsOf({ type: v.type, rounds: v.rounds }, v.loops))
     };
   }
 
@@ -503,7 +503,7 @@
       rounds: check.values.rounds, loops: check.values.loops, total: Plan.totalSeconds(phases),
       blocks: shape.blocks, totalRounds: shape.totalRounds, kind: shape.kind,
       amrap: {}, amrapNames: {},
-      sections: check.values.loops + (check.values.extra || []).length, // loops of block 1 + one per extra block
+      sections: (check.values.extra || []).reduce(function (a, b) { return a + (b.loops || 1); }, check.values.loops), // loops of every block
       name: w ? w.name : presetName
     };
     phases.forEach(function (p) {

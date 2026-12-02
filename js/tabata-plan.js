@@ -37,14 +37,16 @@
   var MAX_BLOCKS = 10;   // including the first one
   var NAME_MAX = 30;
   /** What a new extra block starts with. */
-  var BLOCK_DEFAULTS = { type: "interval", name: "", work: "20", rest: "10", rounds: "8", every: "60", dur: "600", gap: "30" };
+  var BLOCK_DEFAULTS = { type: "interval", name: "", work: "20", rest: "10", rounds: "8", every: "60", dur: "600", gap: "30", loops: "1", between: "0" };
   // Limits of the fields of an extra block (work, rest, rounds share the main limits)
   var BLOCK_FIELDS = {
     gap: { label: "Rest before this block", seconds: true, min: 0, max: 600, step: 1 },
     every: FIELDS.every,
     dur: FIELDS.amrapDur,
     work: FIELDS.work, rest: FIELDS.rest,
-    rounds: { label: "Rounds", seconds: false, min: FIELDS.rounds.min, max: FIELDS.rounds.max, step: 1 }
+    rounds: { label: "Rounds", seconds: false, min: FIELDS.rounds.min, max: FIELDS.rounds.max, step: 1 },
+    // loops of an extra block: in the v2 format only (no field in the form yet)
+    loops: FIELDS.loops, between: FIELDS.between
   };
 
   /** The fields of an extra block that matter for each type. */
@@ -61,7 +63,7 @@
     if (!Array.isArray(list)) return [];
     return list.filter(function (b) { return b && typeof b === "object"; }).slice(0, MAX_BLOCKS - 1).map(function (b) {
       var out = { type: cleanType(b.type), name: cleanName(b.name) };
-      ["work", "rest", "rounds", "every", "dur", "gap"].forEach(function (k) {
+      ["work", "rest", "rounds", "every", "dur", "gap", "loops", "between"].forEach(function (k) {
         out[k] = /^\d{1,4}$/.test(String(b[k])) ? String(b[k]) : BLOCK_DEFAULTS[k];
       });
       return out;
@@ -133,8 +135,14 @@
     if (blocks.length > MAX_BLOCKS - 1) errors.blocks = true;
     blocks.slice(0, MAX_BLOCKS - 1).forEach(function (b, i) {
       var type = cleanType(b && b.type);
-      var out = { type: type, name: cleanName(b && b.name), work: 0, rest: 0, rounds: 0, every: 0, dur: 0, gap: 0 };
-      BLOCK_KEYS[type].concat(["gap"]).forEach(function (k) {
+      var out = { type: type, name: cleanName(b && b.name), work: 0, rest: 0, rounds: 0, every: 0, dur: 0, gap: 0, loops: 1, between: 0 };
+      var keys = BLOCK_KEYS[type].concat(["gap"]);
+      // loops of an extra block are optional (missing = 1)
+      if (type === "interval" && b && b.loops != null && String(b.loops) !== "1") {
+        keys.push("loops");
+        if (parseField("loops", b && b.loops, BLOCK_FIELDS) > 1) keys.push("between");
+      }
+      keys.forEach(function (k) {
         var v = parseField(k, b && b[k], BLOCK_FIELDS);
         if (v === null) errors["b" + i + "." + k] = true;
         out[k] = v === null ? 0 : v;
@@ -191,15 +199,16 @@
     }
     addBlock(first, 1, 1, v.loops, v.between);
     var lastRounds = first.type === "amrap" ? 1 : v.rounds, lastLoop = v.loops;
+    var nextLoop = v.loops + 1;
     extra.forEach(function (b, i) {
-      var loop = v.loops + i + 1, block = i + 2;
+      var loop = nextLoop, block = i + 2, loops = b.type === "interval" ? (b.loops || 1) : 1;
       if (b.gap > 0) {
         var g = tag({ type: "between", dur: b.gap, round: lastRounds, loop: lastLoop, label: "Block rest" }, block, b.type === "amrap" ? 1 : b.rounds);
         if (b.name) g.next = b.name;
         out.push(g);
       }
-      addBlock(b, block, loop, 1, 0);
-      lastRounds = b.type === "amrap" ? 1 : b.rounds; lastLoop = loop;
+      addBlock(b, block, loop, loops, b.between || 0);
+      lastRounds = b.type === "amrap" ? 1 : b.rounds; lastLoop = loop + loops - 1; nextLoop = loop + loops;
     });
     if (v.cool > 0) out.push(tag({ type: "cool", dur: v.cool, round: lastRounds, loop: lastLoop }, extra.length + 1, lastRounds));
     return out;

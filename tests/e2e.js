@@ -326,7 +326,7 @@ async function visible(p, sel) { return p.isVisible(sel); }
     await p.evaluate(() => {
       const cfg = { prep: true, prepDur: "10", work: "20", rest: "10", rounds: "8", loops: "1", between: "60", cool: false, coolDur: "120" };
       const list = []; for (let i = 1; i <= 10; i++) list.push({ id: "t" + i, name: "Workout " + i, cfg, createdAt: i, usedAt: i });
-      localStorage.setItem("tabatale.workouts.v1", JSON.stringify(list));
+      localStorage.removeItem("tabatale.workouts.v2"); localStorage.setItem("tabatale.workouts.v1", JSON.stringify(list)); // a 1.x user updating to 2.0
     });
     await p.reload();
     eq(await p.textContent("#home-saved-count"), "10/10");
@@ -563,7 +563,7 @@ async function visible(p, sel) { return p.isVisible(sel); }
     await a.p.waitForSelector("#toast:not([hidden])");
     eq((await a.p.textContent("#toast")).trim(), "Link copied");
     const link = await a.p.evaluate(() => navigator.clipboard.readText());
-    ok(link.startsWith(BASE + "#w="), "link: " + link.slice(0, 60));
+    ok(link.startsWith(BASE + "#w2="), "link: " + link.slice(0, 60));
     // somebody else opens it
     const b = await newPage({ width: 390, height: 844 });
     await b.p.goto(link);
@@ -605,7 +605,7 @@ async function visible(p, sel) { return p.isVisible(sel); }
     await e.p.click("[data-action=go-setup]");
     await e.p.click("[data-action=share-setup]");
     ok(await visible(e.p, "#share-dialog"), "dialog");
-    ok((await e.p.inputValue("#share-url")).startsWith(BASE + "#w="));
+    ok((await e.p.inputValue("#share-url")).startsWith(BASE + "#w2="));
     await e.p.goBack();
     ok(!(await visible(e.p, "#share-dialog")), "system back closes it");
     await e.ctx.close();
@@ -663,7 +663,7 @@ async function visible(p, sel) { return p.isVisible(sel); }
     ok(await visible(b.p, "#share-banner"), "banner with the code");
     await b.p.click("[data-action=copy-code]");
     const code = await b.p.evaluate(() => navigator.clipboard.readText());
-    ok(link.endsWith("#w=" + code), "the code is the part after #w=");
+    ok(link.endsWith("#w2=" + code), "the code is the part after #w2=");
     await b.p.click("[data-action=close-banner]");
     ok(!(await visible(b.p, "#share-banner")));
     // the installed app: it has its own, separate storage
@@ -679,13 +679,13 @@ async function visible(p, sel) { return p.isVisible(sel); }
     await c.p.click("#import-ok");
     ok(await visible(c.p, "#screen-saved"), "saved list opens");
     ok((await c.p.textContent("#toast")).startsWith("Saved: "), "toast says it was saved");
-    eq(await c.p.evaluate(() => JSON.parse(localStorage.getItem("tabatale.workouts.v1") || "[]").length), 1);
+    eq(await c.p.evaluate(() => JSON.parse(localStorage.getItem("tabatale.workouts.v2") || "[]").length), 1);
     // home: one tap reads the clipboard and saves (a second copy gets a numbered name)
     await c.p.click("[data-action=back] >> visible=true");
     await c.p.evaluate((t) => navigator.clipboard.writeText(t), code);
     await c.p.click("[data-action=quick-import]");
     await c.p.waitForSelector("#screen-saved:not([hidden])");
-    ok(/\(2\)/.test(await c.p.textContent("#saved-list")) || (await c.p.evaluate(() => JSON.parse(localStorage.getItem("tabatale.workouts.v1")).length)) === 2, "second workout saved");
+    ok(/\(2\)/.test(await c.p.textContent("#saved-list")) || (await c.p.evaluate(() => JSON.parse(localStorage.getItem("tabatale.workouts.v2")).length)) === 2, "second workout saved");
     // nothing useful in the clipboard: the paste dialog opens with a hint
     await c.p.click("[data-action=back] >> visible=true");
     await c.p.evaluate(() => navigator.clipboard.writeText("nothing here"));

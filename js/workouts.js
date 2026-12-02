@@ -2,11 +2,15 @@
  * TabatAle - Saved workouts
  * Up to 10 Tabata setups, each with a name, kept on this device only.
  * The store takes a storage object (localStorage in the app, a fake one in tests).
+ * Since 2.0 the workouts are kept in the v2 format (key ".v2"). The 1.x list (".v1") is read once,
+ * copied to ".v2" and then left untouched, so going back to 1.8 still finds it.
  */
 (function (root) {
   "use strict";
 
-  var KEY = "tabatale.workouts.v1";
+  var V2 = typeof module !== "undefined" && module.exports ? require("./workout-v2.js") : root.WorkoutV2;
+  var KEY = "tabatale.workouts.v2";
+  var OLD_KEY = "tabatale.workouts.v1";
   var MAX = 10;
   var NAME_MAX = 30;
 
@@ -25,17 +29,31 @@
     this.items = this._read();
   }
 
+  function parse(raw) {
+    try { var list = raw ? JSON.parse(raw) : null; return Array.isArray(list) ? list : null; }
+    catch (e) { return null; }
+  }
+
   WorkoutStore.prototype._read = function () {
-    try {
-      var raw = this.storage && this.storage.getItem(KEY);
-      var list = raw ? JSON.parse(raw) : [];
-      if (!Array.isArray(list)) return [];
-      return list.filter(function (w) { return w && typeof w.id === "string" && typeof w.name === "string" && w.cfg; }).slice(0, MAX);
-    } catch (e) { return []; }
+    var st = this.storage;
+    var get = function (k) { try { return st ? st.getItem(k) : null; } catch (e) { return null; } };
+    var list = parse(get(KEY));
+    if (list) {
+      return list.filter(function (it) { return it && typeof it.id === "string" && it.w && typeof it.w === "object"; }).slice(0, MAX).map(function (it) {
+        var out = V2.toCfg(it.w);
+        return { id: it.id, name: out.name || "Workout", cfg: out.cfg, createdAt: it.createdAt, usedAt: it.usedAt };
+      });
+    }
+    // first start of 2.0: take over the 1.x list
+    var old = (parse(get(OLD_KEY)) || []).filter(function (w) { return w && typeof w.id === "string" && typeof w.name === "string" && w.cfg; }).slice(0, MAX);
+    this.items = old.map(function (w) { return { id: w.id, name: w.name, cfg: V2.toCfg(V2.fromCfg(w.name, w.cfg)).cfg, createdAt: w.createdAt, usedAt: w.usedAt }; });
+    if (this.items.length) this._write();
+    return this.items;
   };
 
   WorkoutStore.prototype._write = function () {
-    try { if (this.storage) this.storage.setItem(KEY, JSON.stringify(this.items)); return true; }
+    var list = this.items.map(function (w) { return { id: w.id, w: V2.fromCfg(w.name, w.cfg), createdAt: w.createdAt, usedAt: w.usedAt }; });
+    try { if (this.storage) this.storage.setItem(KEY, JSON.stringify(list)); return true; }
     catch (e) { return false; }
   };
 
@@ -126,6 +144,8 @@
   };
 
   WorkoutStore.MAX = MAX;
+  WorkoutStore.KEY = KEY;
+  WorkoutStore.OLD_KEY = OLD_KEY;
   WorkoutStore.NAME_MAX = NAME_MAX;
   WorkoutStore.fold = fold;
 

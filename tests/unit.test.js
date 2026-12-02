@@ -301,7 +301,7 @@ test("kept after closing the app; damaged data is ignored", () => {
   const st = memStorage();
   new WorkoutStore(st, tickClock()).save("Kept", DEF);
   assert.equal(new WorkoutStore(st).findByName("kept").name, "Kept");
-  st.setItem("tabatale.workouts.v1", "{broken");
+  st.setItem(WorkoutStore.KEY, "{broken");
   assert.equal(new WorkoutStore(st).count(), 0);
   assert.equal(new WorkoutStore(null).count(), 0, "no storage available");
 });
@@ -494,7 +494,7 @@ const Share = require("../js/share.js");
 test("share: a workout survives the trip through the link, with accents and blocks", () => {
   const c = cfg({ type: "emom", every: "45", rounds: "6", name1: "Swingà è", blocks: [{ type: "amrap", name: "Burpees", dur: "300", gap: "20" }, { type: "interval", name: "", work: "30", rest: "10", rounds: "4", gap: "0" }] });
   const url = Share.makeUrl("https://aleboc87.github.io/tabata/?x=1#old", Share.encode(Plan, "  Il mio  allenamento è forte ", c));
-  assert.ok(url.startsWith("https://aleboc87.github.io/tabata/?x=1#w="));
+  assert.ok(url.startsWith("https://aleboc87.github.io/tabata/?x=1#w2="));
   assert.ok(url.length < 700, "short enough to share: " + url.length);
   const got = Share.decode(Plan, url.slice(url.indexOf("#")));
   assert.equal(got.name, "Il mio allenamento è forte");
@@ -556,4 +556,108 @@ test("import: the code, the whole link or a chat message with the link all work;
   for (const bad of ["", "   ", "hello world", "https://example.com/", "#w=", "abc", token.slice(0, 20), null, undefined, "x".repeat(30000)]) assert.equal(Share.parseInput(Plan, bad), null, String(bad).slice(0, 20));
   assert.equal(Share.tokenOf("#w=" + token), token);
   assert.equal(Share.tokenOf("#other"), "");
+});
+
+// ---------------------------------------------------------------- workout format v2 (2.0)
+const V2 = require("../js/workout-v2.js");
+const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+function randomCfg() {
+  const types = ["interval", "emom", "amrap"];
+  const o = { prep: Math.random() < 0.5, prepDur: String(rnd(1, 60)), cool: Math.random() < 0.5, coolDur: String(rnd(1, 1800)),
+    type: types[rnd(0, 2)], work: String(rnd(1, 600)), rest: String(rnd(0, 600)), rounds: String(rnd(1, 50)), loops: String(rnd(1, 20)),
+    between: String(rnd(0, 600)), every: String(rnd(10, 600)), amrapDur: String(rnd(10, 3600)), name1: Math.random() < 0.5 ? "Squat" : "",
+    blocks: [] };
+  for (let i = rnd(0, 3); i > 0; i--) {
+    const loops = rnd(1, 3);
+    o.blocks.push({ type: types[rnd(0, 2)], name: "B" + i, work: String(rnd(1, 600)), rest: String(rnd(0, 600)), rounds: String(rnd(1, 50)),
+      every: String(rnd(10, 600)), dur: String(rnd(10, 3600)), gap: String(rnd(0, 600)), loops: String(loops), between: String(rnd(0, 600)) });
+  }
+  return o;
+}
+
+test("v2: any setup survives cfg -> v2 -> cfg with exactly the same phases", () => {
+  for (let i = 0; i < 300; i++) {
+    const c = randomCfg();
+    const v = Plan.validate(c);
+    assert.equal(v.ok, true, JSON.stringify(v.errors));
+    const w = V2.fromCfg("Test", c);
+    assert.equal(w.v, 2);
+    const back = V2.toCfg(JSON.parse(JSON.stringify(w)));
+    assert.equal(back.name, "Test");
+    assert.deepEqual(Plan.buildPhases(Plan.validate(back.cfg).values), Plan.buildPhases(v.values));
+    assert.equal(V2.check(w).ok, true);
+  }
+});
+
+test("v2: the format is plain numbers, only the fields a block uses, prep/cool null when off", () => {
+  const w = V2.fromCfg(" Legs ", cfg({ prep: false, cool: true, coolDur: "90", name1: "Squat", loops: "2", between: "30",
+    blocks: [{ type: "emom", name: "Swings", every: "45", rounds: "6", gap: "20" }, { type: "amrap", name: "", dur: "300", gap: "0" }] }));
+  assert.deepEqual(w, { v: 2, name: "Legs", prep: null, cool: 90, blocks: [
+    { type: "interval", name: "Squat", work: 20, rest: 10, rounds: 8, loops: 2, loopRest: 30 },
+    { type: "emom", name: "Swings", every: 45, rounds: 6, restBefore: 20 },
+    { type: "amrap", dur: 300, restBefore: 0 }
+  ] });
+});
+
+test("v2: loops on any block (not only the first): order, loop rest, total time", () => {
+  const w = { v: 2, name: "x", prep: null, cool: null, blocks: [
+    { type: "interval", work: 10, rest: 5, rounds: 2, loops: 1 },
+    { type: "interval", name: "Push", work: 20, rest: 0, rounds: 2, loops: 3, loopRest: 15, restBefore: 30 }
+  ] };
+  const r = V2.check(w);
+  assert.equal(r.ok, true, r.error);
+  const ph = Plan.buildPhases(Plan.validate(r.cfg).values);
+  assert.equal(Plan.totalSeconds(ph), 2 * 15 + 30 + 3 * 2 * 20 + 2 * 15);
+  assert.deepEqual(ph.filter((p) => p.block === 2 && p.type === "work").map((p) => p.loop), [2, 2, 3, 3, 4, 4]);
+  assert.equal(ph.filter((p) => p.type === "between" && !p.label).length, 2, "two loop rests inside block 2");
+});
+
+test("v2: check refuses anything that is not a clean workout", () => {
+  const ok = { v: 2, name: "a", prep: 10, cool: null, blocks: [{ type: "interval", work: 20, rest: 10, rounds: 8 }] };
+  assert.equal(V2.check(ok).ok, true);
+  const bad = [
+    null, "x", {}, Object.assign({}, ok, { v: 1 }), Object.assign({}, ok, { blocks: [] }),
+    Object.assign({}, ok, { blocks: Array(11).fill(ok.blocks[0]) }),
+    Object.assign({}, ok, { prep: "10" }), Object.assign({}, ok, { prep: 0 }),
+    Object.assign({}, ok, { blocks: [{ type: "interval", work: 20, rest: 10 }] }),
+    Object.assign({}, ok, { blocks: [{ type: "interval", work: 20.5, rest: 10, rounds: 8 }] }),
+    Object.assign({}, ok, { blocks: [{ type: "interval", work: 0, rest: 10, rounds: 8 }] }),
+    Object.assign({}, ok, { blocks: [{ type: "interval", work: 20, rest: 10, rounds: 99 }] }),
+    Object.assign({}, ok, { blocks: [{ type: "yoga", dur: 60 }] }),
+    Object.assign({}, ok, { blocks: [{ type: "emom", every: 5, rounds: 3 }] }),
+    Object.assign({}, ok, { blocks: [ok.blocks[0], { type: "amrap", dur: 60, restBefore: -1 }] })
+  ];
+  bad.forEach((w, i) => assert.equal(V2.check(w).ok, false, "case " + i));
+});
+
+test("v2 storage: the 1.x list is copied to v2 once and left untouched; damaged v2 never loses it", () => {
+  const st = memStorage();
+  const c = cfg({ name1: "Squat", blocks: [{ type: "amrap", name: "Burp", dur: "120", gap: "10" }] });
+  const old = [{ id: "w1", name: "Old one", cfg: c, createdAt: 5, usedAt: 9 }];
+  st.setItem(WorkoutStore.OLD_KEY, JSON.stringify(old));
+  const s = new WorkoutStore(st, tickClock());
+  assert.equal(s.count(), 1);
+  assert.equal(s.get("w1").name, "Old one");
+  assert.deepEqual(Plan.buildPhases(Plan.validate(s.get("w1").cfg).values), Plan.buildPhases(Plan.validate(c).values));
+  assert.equal(st.getItem(WorkoutStore.OLD_KEY), JSON.stringify(old), "1.x data untouched");
+  const saved = JSON.parse(st.getItem(WorkoutStore.KEY));
+  assert.equal(saved[0].w.v, 2);
+  s.save("New", DEF);
+  assert.equal(new WorkoutStore(st).count(), 2, "reads v2 from now on");
+  assert.equal(JSON.parse(st.getItem(WorkoutStore.OLD_KEY)).length, 1, "new saves never touch 1.x data");
+});
+
+test("share v2: shorter links; links and codes from 1.7-1.8 still open", () => {
+  const c = cfg({ type: "emom", every: "45", rounds: "6", name1: "Swing", blocks: [{ type: "amrap", name: "Burpees", dur: "300", gap: "20" }] });
+  const v1token = Buffer.from(JSON.stringify({ v: 1, n: "Old link", c: Plan.normalizeCfg(c) })).toString("base64url");
+  const v2token = Share.encode(Plan, "Old link", c);
+  assert.ok(v2token.length < v1token.length * 0.7, v2token.length + " vs " + v1token.length);
+  const want = Plan.buildPhases(Plan.validate(c).values);
+  for (const got of [Share.decode(Plan, "#w=" + v1token), Share.parseInput(Plan, "https://aleboc87.github.io/tabata/#w=" + v1token), Share.parseInput(Plan, v1token), Share.decode(Plan, "#w2=" + v2token)]) {
+    assert.ok(got);
+    assert.equal(got.name, "Old link");
+    assert.deepEqual(Plan.buildPhases(Plan.validate(got.cfg).values), want);
+  }
+  assert.equal(Share.tokenOf("#w=" + v1token), v1token);
+  assert.equal(Share.decode(Plan, "#w2=" + Buffer.from(JSON.stringify({ v: 2, blocks: [{ type: "interval", work: 0, rest: 1, rounds: 1 }] })).toString("base64url")), null);
 });

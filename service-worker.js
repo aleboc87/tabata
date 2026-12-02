@@ -5,13 +5,14 @@
  * is downloaded in the background and takes over at once: the app reloads itself
  * as soon as no workout or stopwatch is running.
  */
-var VERSION = "tabatale-v1.8.3";
+var VERSION = "tabatale-v2.0.0-dev.1";
 var FILES = [
   "./",
   "index.html",
   "styles.css",
   "manifest.json",
   "js/tabata-plan.js",
+  "js/workout-v2.js",
   "js/tabata-runner.js",
   "js/stopwatch.js",
   "js/progress-bar.js",
