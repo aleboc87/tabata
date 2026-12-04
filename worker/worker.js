@@ -4,14 +4,17 @@
  * (see js/workout-v2.js) and sends the JSON back. The API key never reaches the app: it is a
  * secret of this Worker (Settings > Variables and Secrets > ANTHROPIC_API_KEY).
  *
- * Settings (Variables):
- *   ALLOWED_ORIGINS  comma separated, e.g. "https://tabatale-beta.pages.dev,https://aleboc87.github.io"
+ * Optional settings (Variables), nothing to set for the defaults:
+ *   ALLOWED_ORIGINS  extra sites, comma separated (the test site *.tabatale-beta*.pages.dev and
+ *                    https://aleboc87.github.io are always allowed)
  *   DAILY_LIMIT      requests per IP per day (best effort, default 20)
  * The real cost limit is the monthly spend limit set on the Anthropic Console.
  */
 
 const MODEL = "claude-haiku-5-5";
 const MAX_TEXT = 1000;
+// the test site on Cloudflare Pages (also its preview addresses) and the published app
+const ORIGIN_OK = /^https:\/\/(?:[a-z0-9-]+\.)?tabatale-beta(?:-[a-z0-9]+)?\.pages\.dev$|^https:\/\/aleboc87\.github\.io$/;
 
 const SYSTEM = `You turn a spoken or written description of an interval workout into JSON.
 The person may write in Italian or English. Keep exercise names as the person said them (short, max 30 characters).
@@ -80,7 +83,7 @@ export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin") || "";
     const allowed = String(env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
-    if (!allowed.includes(origin)) return json({ error: "origin" }, 403, {});
+    if (!ORIGIN_OK.test(origin) && !allowed.includes(origin)) return json({ error: "origin" }, 403, {});
     const h = cors(origin);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: h });
     if (request.method !== "POST") return json({ error: "method" }, 405, h);
